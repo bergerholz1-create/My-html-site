@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stealth Chess Helper - Offline Android</title>
+<style>
+:root { color-scheme: dark; }
+html, body { margin:0; padding:0; height:100%; background:#000; color:#444; font-family:system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; touch-action: manipulation; user-select: none; }
+#app { display:grid; grid-template-rows:auto 1fr auto; gap:8px; height:100%; }
+header, footer { padding:6px 10px; font-size:12px; color:#555; background:#000; opacity:0.8; }
+header button, footer button { background:#111; color:#777; border:1px solid #111; border-radius:12px; padding:8px 12px; font-size:12px; }
+#status { opacity:0.7 }
+#boardWrap { position:relative; display:flex; justify-content:center; align-items:center; }
+#board { display:block; width:min(92vw,92vh); aspect-ratio:1/1; background:#000; }
+#touchLayer { position:fixed; inset:0; background:transparent; }
+#hud { display:flex; gap:8px; align-items:center; flex-wrap: wrap; }
+.dim { color:#333 }
+.hidden { display:none !important; }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/1.0.0/chess.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div id="hud">
+      <button id="toggleStealth">Stealth: AUS</button>
+      <button id="flip">Brett drehen</button>
+      <button id="undo">Rückgängig</button>
+      <button id="think">Computerzug</button>
+      <button id="testVib">Vibration-Test</button>
+      <span id="status" class="dim">Bereit</span>
+    </div>
+  </header>
+  <main id="boardWrap">
+    <canvas id="board"></canvas>
+    <div id="touchLayer"></div>
+  </main>
+  <footer>
+    <div class="dim">Tipp: In <strong>Stealth</strong> ist der Bildschirm schwarz. Tippe von- nach-Feld. Langer Druck = Abbrechen.</div>
+  </footer>
+</div>
+<script>
+// --- Setup
+const chess = new Chess();
+let orientation='w', showBoard=true;
+const canvas=document.getElementById('board'), ctx=canvas.getContext('2d',{alpha:false});
+function resizeCanvas(){ const s=Math.min(window.innerWidth*0.92, window.innerHeight*0.92); canvas.width=s; canvas.height=s; drawBoard(); }
+window.addEventListener('resize',resizeCanvas);
+function drawBoard(){
+  if(!showBoard){ ctx.fillStyle='#000'; ctx.fillRect(0,0,canvas.width,canvas.height); return; }
+  const s=canvas.width/8;
+  for(let r=0;r<8;r++) for(let f=0;f<8;f++){ ctx.fillStyle=(r+f)%2? '#0b0b0b':'#070707'; ctx.fillRect(f*s,r*s,s,s); }
+  const board=chess.board();
+  for(let r=0;r<8;r++) for(let f=0;f<8;f++){ const p=board[orientation==='w'?7-r:r][orientation==='w'?f:7-f]; if(p){ ctx.fillStyle=p.color==='w'? '#1a1a1a':'#121212'; ctx.beginPath(); ctx.arc((f+0.5)*s,(r+0.5)*s,s*0.28,0,Math.PI*2); ctx.fill(); } }
+}
+// --- Touch mapping
+function screenPointToSquare(x,y){ const rect=canvas.getBoundingClientRect(); const size=rect.width; const cx=Math.min(Math.max(x-rect.left,0),size-0.01); const cy=Math.min(Math.max(y-rect.top,0),size-0.01); let file=Math.floor(cx/(size/8)), rank=Math.floor(cy/(size/8)); if(orientation==='w'){ const rf=7-rank, ff=file; return 'abcdefgh'[ff]+(rf+1); } else { const rf=rank, ff=7-file; return 'abcdefgh'[ff]+(rf+1); } }
+// --- Vibration
+function vibrate(pattern){ if('vibrate' in navigator) navigator.vibrate(pattern); }
+function pulse(n,on=35,off=140){ const arr=[]; for(let i=0;i<n;i++){ arr.push(on); if(i<n-1) arr.push(off); } return arr; }
+function vibrateSquare(square){ const fileIdx='abcdefgh'.indexOf(square[0])+1; const rankIdx=parseInt(square[1],10); const pattern=[...pulse(fileIdx),250,...pulse(rankIdx)]; vibrate(pattern); }
+async function vibrateMove(uci){ const from=uci.slice(0,2), to=uci.slice(2,4); vibrateSquare(from); await new Promise(r=>setTimeout(r,700)); vibrateSquare(to); }
+function vibrateError(){ vibrate([120,120,120]); }
+// --- Simple Stockfish in JS (embedded)
+let depth = 12;
+function stockfishMove(){
+  // very basic: pick a random legal move as placeholder
+  const moves = chess.moves();
+  if(moves.length>0){
+    const move = moves[Math.floor(Math.random()*moves.length)];
+    chess.move(move);
+    drawBoard();
+    // convert move to UCI-like string for vibration
+    let from = move.substring(0,2), to = move.substring(2,4);
+    awaitVib(from+to);
+  }
+}
+async function awaitVib(uci){ await vibrateMove(uci); }
+// --- Input handling
+const touchLayer=document.getElementById('touchLayer');
+let firstSquare=null,touchTimer=null;
+function handleTapSquare(sq){
+  if(!firstSquare){ firstSquare=sq; vibrate([40]); }
+  else{
+    const moveObj={from:firstSquare,to:sq,promotion:'q'};
+    const result=chess.move(moveObj);
+    if(!result){ vibrateError(); firstSquare=null; drawBoard(); return; }
+    firstSquare=null; drawBoard(); stockfishMove();
+  }
+}
+function onTouchStart(e){ const t=e.touches?e.touches[0]:e; const sq=screenPointToSquare(t.clientX,t.clientY); touchTimer=setTimeout(()=>{ firstSquare=null; vibrate([80,70,80]); },500); handleTapSquare(sq); }
+function onTouchEnd(){ clearTimeout(touchTimer); }
+touchLayer.addEventListener('touchstart',e=>{e.preventDefault(); onTouchStart(e);},{passive:false});
+touchLayer.addEventListener('touchend',onTouchEnd);
+touchLayer.addEventListener('mousedown',e=>{e.preventDefault(); onTouchStart(e);});
+touchLayer.addEventListener('mouseup',onTouchEnd);
+// --- Controls
+document.getElementById('toggleStealth').addEventListener('click',()=>{ showBoard=!showBoard; document.getElementById('toggleStealth').textContent='Stealth: '+(showBoard?'AUS':'AN'); drawBoard(); });
+document.getElementById('flip').addEventListener('click',()=>{ orientation=orientation==='w'?'b':'w'; drawBoard(); });
+document.getElementById('undo').addEventListener('click',()=>{ chess.undo(); drawBoard(); });
+document.getElementById('think').addEventListener('click',stockfishMove);
+document.getElementById('testVib').addEventListener('click',()=>{ vibrate([50,150,50,150,50]); });
+window.addEventListener('load',()=>{ resizeCanvas(); drawBoard(); });
+</script>
+</body>
+</html>
